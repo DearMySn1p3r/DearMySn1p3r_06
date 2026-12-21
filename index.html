@@ -1265,6 +1265,7 @@ input::placeholder,textarea::placeholder{color:var(--faint);}
 textarea.sub{min-height:48px;resize:vertical;line-height:1.5;}
 .fld{margin-bottom:10px;}
 .editor mark{color:inherit;border-radius:3px;padding:0 .02em;}
+.editor mark[data-c2]{border-bottom:3px solid var(--c2);}   /* 두 번 칠한 밑줄 표시 */
 #quoteText mark{color:inherit;background:transparent!important;padding:0;}
 #quoteText b,#quoteText strong,.editor b,.editor strong{font-weight:800;}
 #quoteText i,#quoteText em,.editor i,.editor em{font-style:italic;}
@@ -2007,6 +2008,7 @@ body{letter-spacing:-.01em}
         <button class="hsw" style="--c:#C7E0F4" data-c="#C7E0F4" title="블루"></button>
         <button class="hsw" style="--c:#E7CCF5" data-c="#E7CCF5" title="라일락"></button>
         <span class="hl-custom" title="색 직접 지정"><input type="color" id="hlCustom" value="#ffe08a"></span>
+        <button class="hsw" id="hlAgain" style="display:none;" title="방금 고른 색으로 다시 칠하기"></button>
         <button class="chip" id="hlSaveBtn" title="이 색 저장">＋ 색</button>
         <button class="chip" id="hlClearAll" title="형광펜 전부 지우기">전체 지우기</button>
         <span style="width:1px;height:20px;background:var(--line);margin:0 2px;"></span>
@@ -2042,7 +2044,7 @@ body{letter-spacing:-.01em}
         <div class="mini-lbl" style="margin-bottom:7px;">내 형광펜 · 다음에도 사용</div>
         <div id="myHlWrap" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
       </div>
-      <div class="hint-sm" id="hlHint">① 바꿀 글자를 드래그(미리보기에서 바로 드래그해도 돼요) → <b>네모 = 형광펜</b>, <b>동그라미 = 글자색</b>. ② <b>칠해진 부분을 탭하면 형광펜이 지워져요.</b> ③ 글자를 선택하고 <b>B</b>·<i>I</i> 를 누르면 그 부분만 굵게·기울임돼요(다시 누르면 해제).</div>
+      <div class="hint-sm" id="hlHint">① 바꿀 글자를 드래그(미리보기에서 바로 드래그해도 돼요) → <b>네모 = 형광펜</b>, <b>동그라미 = 글자색</b>. ② <b>칠해진 부분을 탭하면 형광펜이 지워져요.</b> ③ 글자를 선택하고 <b>B</b>·<i>I</i> 를 누르면 그 부분만 굵게·기울임돼요(다시 누르면 해제). ④ 펜 모양이 <b>밑줄 마커</b>일 때 칠한 곳을 다시 드래그해 한 번 더 칠하면 <b>두 줄 밑줄</b>이 돼요.</div>
       <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;">
         <button class="chip" onclick="tidyText()" title="…, — 정리 · 겹친 공백 정리">문장 다듬기</button>
         <button class="chip" onclick="clearAllText()">새로 쓰기</button>
@@ -3508,6 +3510,16 @@ function renderHL(){
     markBands(m,base,scale,fs).forEach(B=>{
       const d=document.createElement('div');d.className='hlrect';
       let L=B.left,T=B.top,W=B.width,H=B.height;
+      const c2=m.getAttribute('data-c2');
+      if(state.hlShape==='half'&&c2){
+        /* 두 번 칠한 밑줄 — 나란한 두 줄 */
+        [[.68,color],[.94,c2]].forEach(p=>{
+          const u=document.createElement('div');u.className='hlrect';
+          u.style.cssText='left:'+L+'px;top:'+(T+H*p[0])+'px;width:'+W+'px;height:'+(H*.17)+'px;background:'+p[1]+';border-radius:2px;'+(op<1?'opacity:'+op+';':'');
+          hlLayerEl.appendChild(u);
+        });
+        return;
+      }
       if(state.hlShape==='half'){T=B.top+B.height*0.5;H=B.height*0.46;d.style.borderRadius='2px';}
       else if(state.hlShape==='round'){const e=B.height*0.16;L-=e;W+=e*2;d.style.borderRadius=(B.height/2)+'px';}
       d.style.left=L+'px';d.style.top=T+'px';d.style.width=W+'px';d.style.height=H+'px';d.style.background=color;
@@ -3628,7 +3640,7 @@ function rangeFromOffsets(a,b){
   let pos=0,sN=null,sO=0,eN=null,eO=0;
   (function walk(n){
     if(n.nodeType===3){ const len=n.nodeValue.length;
-      if(sN==null && a<=pos+len){sN=n;sO=a-pos;}
+      if(sN==null && a<pos+len){sN=n;sO=a-pos;}
       if(eN==null && b<=pos+len){eN=n;eO=b-pos;}
       pos+=len;
     } else { const k=n.childNodes; for(let i=0;i<k.length;i++) walk(k[i]); }
@@ -3691,12 +3703,39 @@ function flashHint(){
 function applyHL(color){
   const range=getRange();
   if(!range){flashHint();return;}
-  const m=document.createElement('mark');m.setAttribute('data-c',color);m.style.backgroundColor=color;
-  try{range.surroundContents(m);}
-  catch(e){try{const frag=range.extractContents();m.appendChild(frag);range.insertNode(m);}catch(_){return;}}
+  /* 겹쳐 칠해도 mark 를 포개지 않는다. 걸친 형광펜을 풀어 글자마다 색을 다시 정하고 새로 감싼다.
+     밑줄 마커로 이미 칠한 곳을 또 칠하면 둘째 줄(data-c2), 다른 모양이면 새 색으로 바꾼다. */
+  const a0=offsetOf(editor,range.startContainer,range.startOffset),b0=offsetOf(editor,range.endContainer,range.endOffset);
+  const A=a0==null?0:a0,B=b0==null?textLen(editor):b0;
+  if(B<=A){flashHint();return;}
+  const all=[...editor.querySelectorAll('mark')].map(el=>{const st=offsetOf(editor,el,0);
+    return {el:el,st:st,en:st+el.textContent.length,c:el.getAttribute('data-c')||el.style.backgroundColor||'#FBDDE6',c2:el.getAttribute('data-c2')||''};});
+  let lo=A,hi=B;
+  all.forEach(m=>{if(m.st<B&&m.en>A){lo=Math.min(lo,m.st);hi=Math.max(hi,m.en);}});
+  const hit=all.filter(m=>m.st<hi&&m.en>lo),cell=new Array(hi-lo).fill(null);
+  hit.forEach(m=>{for(let i=Math.max(lo,m.st);i<Math.min(hi,m.en);i++)cell[i-lo]=[m.c,m.c2];});
+  for(let i=A;i<B;i++){const o=cell[i-lo];cell[i-lo]=(o&&state.hlShape==='half')?[o[0],color]:[color,''];}
+  hit.forEach(m=>unwrapMark(m.el));
+  editor.normalize&&editor.normalize();
+  for(let i=0;i<cell.length;){
+    const k=String(cell[i]);let j=i+1;while(j<cell.length&&String(cell[j])===k)j++;
+    if(cell[i]){
+      const r=rangeFromOffsets(lo+i,lo+j);
+      if(r){const m=document.createElement('mark');m.setAttribute('data-c',cell[i][0]);
+        if(cell[i][1])m.setAttribute('data-c2',cell[i][1]);
+        styleMark(m);wrapRange(r,m);}
+    }
+    i=j;
+  }
+  editor.querySelectorAll('mark,b,i,strong,em,span').forEach(e=>{if(!e.textContent&&!e.querySelector('br'))e.remove();});
   selA=selB=-1;
   try{getSelection().removeAllRanges();}catch(_){}
   sync();
+}
+function styleMark(m){
+  const c=m.getAttribute('data-c'),c2=m.getAttribute('data-c2');
+  if(c)m.style.backgroundColor=c;
+  if(c2)m.style.setProperty('--c2',c2);
 }
 function unwrapMark(mk){const p=mk.parentNode;if(!p)return;while(mk.firstChild)p.insertBefore(mk.firstChild,mk);p.removeChild(mk);p.normalize&&p.normalize();}
 function clearAllHL(){pushUndo();editor.querySelectorAll('mark').forEach(unwrapMark);editor.normalize&&editor.normalize();selA=selB=-1;sync();}
@@ -3717,7 +3756,7 @@ quoteTextEl.addEventListener('click',e=>{
     const bands=markBands(marks[idx],base,scale,fs);
     for(let i=0;i<bands.length;i++){
       const B=bands[i];
-      if(px>=B.left&&px<=B.left+B.width&&py>=B.top&&py<=B.top+B.height){
+      if(px>=B.left&&px<=B.left+B.width&&py>=B.top&&py<=B.top+B.height*(marks[idx].hasAttribute('data-c2')?1.12:1)){
         const mi=marks[idx].getAttribute('data-mi');
         removeMarkByIndex(mi!=null?+mi:idx);return;
       }
@@ -3744,7 +3783,10 @@ document.getElementById('hlClearAll').addEventListener('click',clearAllHL);
 (function(){
   const hc=document.getElementById('hlCustom');
   ['pointerdown','mousedown','touchstart'].forEach(ev=>hc.addEventListener(ev,captureOffsets));
-  hc.addEventListener('change',e=>applyHL(e.target.value));
+  /* 색 고르개는 같은 색을 다시 고르면 change 가 오지 않는다 — 방금 쓴 색을 버튼으로 꺼내 둔다 */
+  const ag=document.getElementById('hlAgain');
+  hc.addEventListener('change',e=>{ag.style.setProperty('--c',e.target.value);ag.style.display='';applyHL(e.target.value);});
+  actHL(ag,()=>applyHL(hc.value));
 })();
 actHL(document.getElementById('hlSaveBtn'),()=>{const c=document.getElementById('hlCustom').value;if(!myHl.includes(c)){myHl.unshift(c);if(myHl.length>12)myHl.pop();saveLS(LS_HL,myHl);renderMyHl();}});
 function applyEmphasis(cmd){
@@ -4744,8 +4786,8 @@ function commitLine(i,el){
   });
   frag.querySelectorAll&&frag.querySelectorAll('[data-deco]').forEach(x=>x.remove());
   frag.querySelectorAll&&frag.querySelectorAll('mark').forEach(m=>{
-    const c=m.getAttribute('data-c');m.removeAttribute('style');m.removeAttribute('data-mi');m.removeAttribute('class');
-    if(c)m.style.backgroundColor=c;
+    m.removeAttribute('style');m.removeAttribute('data-mi');m.removeAttribute('class');
+    styleMark(m);
   });
   frag.querySelectorAll&&frag.querySelectorAll('span[data-fc]').forEach(x=>{x.removeAttribute('class');x.style.color=x.getAttribute('data-fc');});
   /* 끝에 브라우저가 붙여 둔 빈 줄바꿈은 버린다 */
@@ -11886,7 +11928,7 @@ const HELP = {
     steps: [
       [`글 넣기`, `<b>본문</b> 분류를 열고 입력칸에 발췌문을 붙여넣으면 카드에 바로 그려져요. 제목·부제는 <b>제목</b> 분류에서 넣어요.`],
       [`모양 고르기`, `<b>크기</b>(정사각·세로·가로·트위터 헤더) → <b>배경</b> → <b>서체</b> → <b>조정</b>(글자 크기·줄 간격·여백) 순서로 바꿔 보세요. 글이 넘치면 조정의 <b>카드에 맞추기</b>를 눌러요.`],
-      [`형광펜 · 글자색`, `칠하고 싶은 글자를 드래그한 뒤(미리보기에서 드래그해도 돼요) <b>네모 = 형광펜</b>, <b>동그라미 = 글자색</b>을 눌러요. 칠한 부분을 탭하면 형광펜이 지워져요. <b>B</b>·<b>I</b>는 굵게·기울임이에요.`],
+      [`형광펜 · 글자색`, `칠하고 싶은 글자를 드래그한 뒤(미리보기에서 드래그해도 돼요) <b>네모 = 형광펜</b>, <b>동그라미 = 글자색</b>을 눌러요. 칠한 부분을 탭하면 형광펜이 지워져요. <b>밑줄 마커</b>로 같은 곳을 두 번 칠하면 두 줄 밑줄이 돼요. <b>B</b>·<b>I</b>는 굵게·기울임이에요.`],
       [`줄 꾸미기 (대화 · 말풍선)`, `<b>꾸미기</b> 분류에서 줄을 탭해 고른 뒤 세로선·인용·말풍선 같은 모양을 눌러요. <b>인물</b>을 추가하고 누르면 그 줄에 이름이 붙어요.`],
       [`여러 장 만들기`, `본문에 <b>---</b> 만 적힌 줄을 넣으면 거기서 다음 장으로 넘어가요. <b>여러 장</b> 분류에서 ‘넘치면 다음 장으로’를 켤 수도 있어요. 장은 ← → 나 옆으로 밀어서 넘겨요.`],
       [`저장하기`, `위의 <b>이미지 저장</b>(여러 장이면 ZIP)이나 <b>복사</b>를 눌러요. 컴퓨터에서는 Ctrl(⌘)+S 로도 저장돼요.`]
